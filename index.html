@@ -51,7 +51,7 @@ label{display:flex;gap:10px;align-items:center;min-height:44px}input{width:22px;
 const $=(s,r=document)=>r.querySelector(s), lines=[], sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const log=t=>{lines.push(new Date().toLocaleTimeString('de-DE')+'  '+t);if(lines.length>400)lines.shift();$('#log').textContent=lines.join('\n');$('#log').scrollTop=1e6};
 const msg=x=>{if(x==null)return'keine Angabe vom Browser';if(typeof x!=='object')return String(x);const t=[x.name,x.message].filter(Boolean).join(' – ');if(t)return t;try{return JSON.stringify(x)}catch{return String(x)}};
-const FTMS=0x1826, HRS=0x180d;
+const U=h=>`0000${h}-0000-1000-8000-00805f9b34fb`, FTMS=U('1826'), HRS=U('180d');
 const de=(n,d=1)=>n.toFixed(d).replace('.',',');
 
 function parseHr(v){const f=v.getUint8(0);return{bpm:f&1?v.getUint16(1,true):v.getUint8(1)}}
@@ -68,7 +68,7 @@ function parseMill(v){const f=v.getUint16(0,true);let i=2;const o={};
   if(f&8)o.inc=de(v.getInt16(i,true)/10);
   return o}
 
-const D={hr:{name:'Brustgurt',svc:HRS,chr:0x2a37,parse:parseHr},bike:{name:'Rolle',svc:FTMS,chr:0x2ad2,parse:parseBike},mill:{name:'Laufband',svc:FTMS,chr:0x2acd,parse:parseMill}};
+const D={hr:{name:'Brustgurt',svc:HRS,chr:U('2a37'),parse:parseHr},bike:{name:'Rolle',svc:FTMS,chr:U('2ad2'),parse:parseBike},mill:{name:'Laufband',svc:FTMS,chr:U('2acd'),parse:parseMill}};
 let target=null, cp=null, queue=Promise.resolve(), waiting=null;
 
 const state=(k,t,c='')=>{const e=$('#'+k+' .state');e.textContent=t;e.className='state '+c};
@@ -91,22 +91,32 @@ async function open(k){const d=D[k];
   ch.addEventListener('characteristicvaluechanged',e=>onData(k,e));
   d.step='Messwerte abonnieren';await ch.startNotifications();
   if(k==='bike'){cp=null;
-    try{const c=await svc.getCharacteristic(0x2ad9);
+    try{const c=await svc.getCharacteristic(U('2ad9'));
       c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>2&&v.getUint8(0)===0x80&&waiting&&waiting.op===v.getUint8(1))waiting.done(v.getUint8(2))});
       await c.startNotifications();cp=c;
       if(await send('Steuerung anfordern',[0])){ergOn(true)}else cp=null}
     catch(x){log('Rolle: Steuerung nicht verfügbar – '+msg(x))}}
   state(k,'Verbunden mit '+(d.dev.name||'unbenanntem Gerät'),'on');button(k,'Trennen');log(d.name+': verbunden mit '+(d.dev.name||'?'))}
 
+// Bluefy lehnt manche Abfragen sofort ab; dann die nächste Schreibweise versuchen
+async function pick(d){const all=[HRS,FTMS],short=parseInt(d.svc.slice(4,8),16);
+  const every=[['alle Geräte',{acceptAllDevices:true,optionalServices:all}],['alle Geräte ohne Dienste',{acceptAllDevices:true}]];
+  const list=$('#all').checked?every:[['Dienst lang',{filters:[{services:[d.svc]}],optionalServices:all}],['Dienst kurz',{filters:[{services:[short]}]}],...every];
+  let err;
+  for(const [name,opt] of list){const t=performance.now();
+    try{return await navigator.bluetooth.requestDevice(opt)}
+    catch(x){err=x;const s=(performance.now()-t)/1000;log(`${d.name}: Abfrage „${name}“ nach ${de(s)} s abgelehnt: ${msg(x)}`);if(s>1.2)break}}
+  throw err}
+
 async function toggle(k){const d=D[k];
   if(d.on){d.on=false;if(k==='bike'&&cp)await erg(null);d.dev.gatt.disconnect();closed(k);return}
   if(!navigator.bluetooth){log('Kein Web-Bluetooth in diesem Browser');return}
   d.step='Geräteauswahl';log(d.name+': Suche gestartet'+($('#all').checked?' (alle Geräte)':''));
   try{
-    const opt=$('#all').checked?{acceptAllDevices:true,optionalServices:[HRS,FTMS]}:{filters:[{services:[d.svc]}],optionalServices:[HRS,FTMS]};
-    const dev=await navigator.bluetooth.requestDevice(opt);
-    if(d.dev!==dev){d.dev=dev;dev.addEventListener('gattserverdisconnected',()=>{if(d.dev===dev)lost(k)})}
+    const dev=await pick(d);
+    if(!dev)throw 'kein Gerät erhalten';
     log(d.name+': ausgewählt: '+(dev.name||'ohne Namen'));
+    if(d.dev!==dev){d.dev=dev;dev.addEventListener('gattserverdisconnected',()=>{if(d.dev===dev)lost(k)})}
     d.n=0;d.gap=0;button(k,'Verbinde …',true);state(k,'Verbinde …');
     await open(k);d.on=true;awake();
   }catch(x){log(`${d.name}: Abbruch bei „${d.step}“: ${msg(x)}`);
@@ -142,6 +152,7 @@ ergOn(false);
 const ok=!!navigator.bluetooth, s=$('#support');
 if(!ok)s.className='bad';
 s.textContent=ok?'Dieser Browser unterstützt Bluetooth. Es kann losgehen.':!isSecureContext?'Die Seite muss über https geöffnet werden.':'Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in der App Bluefy.';
-log('Testseite Version 2');log('Browser: '+navigator.userAgent);log('Web-Bluetooth: '+(ok?'ja':'nein'));
+log('Testseite Version 3');log('Browser: '+navigator.userAgent);log('Web-Bluetooth: '+(ok?'ja':'nein'));
+if(ok)(async()=>{try{log('Bluetooth eingeschaltet und erlaubt: '+(await navigator.bluetooth.getAvailability()?'ja':'nein'))}catch(x){log('Bluetooth-Status nicht abfragbar: '+msg(x))}})();
 }
 </script></body></html>
