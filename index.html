@@ -50,6 +50,7 @@ label{display:flex;gap:10px;align-items:center;min-height:44px}input{width:22px;
 {
 const $=(s,r=document)=>r.querySelector(s), lines=[], sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const log=t=>{lines.push(new Date().toLocaleTimeString('de-DE')+'  '+t);if(lines.length>400)lines.shift();$('#log').textContent=lines.join('\n');$('#log').scrollTop=1e6};
+const msg=x=>{if(x==null)return'keine Angabe vom Browser';if(typeof x!=='object')return String(x);const t=[x.name,x.message].filter(Boolean).join(' – ');if(t)return t;try{return JSON.stringify(x)}catch{return String(x)}};
 const FTMS=0x1826, HRS=0x180d;
 const de=(n,d=1)=>n.toFixed(d).replace('.',',');
 
@@ -79,35 +80,37 @@ function onData(k,e){const d=D[k],now=performance.now();
   if(d.last){d.gap=Math.max(d.gap,(now-d.last)/1000)}else log(d.name+': erste Daten empfangen');
   d.last=now;d.n++;
   try{const o=d.parse(e.target.value);for(const x in o)$(`#${k} [data-v=${x}]`).textContent=o[x]}
-  catch(x){if(!d.err){d.err=1;log(d.name+': Datenpaket unlesbar – '+x.message)}}
+  catch(x){if(!d.err){d.err=1;log(d.name+': Datenpaket unlesbar – '+msg(x))}}
   $('#'+k+' .gap').textContent=`${d.n} Pakete, längste Lücke ${de(d.gap)} s`}
 
 async function open(k){const d=D[k];
-  const server=await d.dev.gatt.connect();
-  const svc=await server.getPrimaryService(d.svc);
-  const ch=await svc.getCharacteristic(d.chr);
+  d.step='Verbinden';const server=await d.dev.gatt.connect();
+  d.step='Dienst suchen';const svc=await server.getPrimaryService(d.svc);
+  d.step='Messwerte suchen';const ch=await svc.getCharacteristic(d.chr);
   d.last=0;d.err=0;
   ch.addEventListener('characteristicvaluechanged',e=>onData(k,e));
-  await ch.startNotifications();
+  d.step='Messwerte abonnieren';await ch.startNotifications();
   if(k==='bike'){cp=null;
     try{const c=await svc.getCharacteristic(0x2ad9);
       c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>2&&v.getUint8(0)===0x80&&waiting&&waiting.op===v.getUint8(1))waiting.done(v.getUint8(2))});
       await c.startNotifications();cp=c;
       if(await send('Steuerung anfordern',[0])){ergOn(true)}else cp=null}
-    catch(x){log('Rolle: Steuerung nicht verfügbar – '+x.message)}}
+    catch(x){log('Rolle: Steuerung nicht verfügbar – '+msg(x))}}
   state(k,'Verbunden mit '+(d.dev.name||'unbenanntem Gerät'),'on');button(k,'Trennen');log(d.name+': verbunden mit '+(d.dev.name||'?'))}
 
 async function toggle(k){const d=D[k];
   if(d.on){d.on=false;if(k==='bike'&&cp)await erg(null);d.dev.gatt.disconnect();closed(k);return}
   if(!navigator.bluetooth){log('Kein Web-Bluetooth in diesem Browser');return}
+  d.step='Geräteauswahl';log(d.name+': Suche gestartet'+($('#all').checked?' (alle Geräte)':''));
   try{
     const opt=$('#all').checked?{acceptAllDevices:true,optionalServices:[HRS,FTMS]}:{filters:[{services:[d.svc]}],optionalServices:[HRS,FTMS]};
     const dev=await navigator.bluetooth.requestDevice(opt);
     if(d.dev!==dev){d.dev=dev;dev.addEventListener('gattserverdisconnected',()=>{if(d.dev===dev)lost(k)})}
+    log(d.name+': ausgewählt: '+(dev.name||'ohne Namen'));
     d.n=0;d.gap=0;button(k,'Verbinde …',true);state(k,'Verbinde …');
     await open(k);d.on=true;awake();
-  }catch(x){log(d.name+': '+x.name+' – '+x.message);
-    state(k,x.name==='NotFoundError'?'Kein Gerät ausgewählt':'Verbindung fehlgeschlagen, siehe Protokoll','bad');button(k,'Verbinden');
+  }catch(x){log(`${d.name}: Abbruch bei „${d.step}“: ${msg(x)}`);
+    state(k,d.step==='Geräteauswahl'?'Kein Gerät ausgewählt oder gefunden':'Verbindung fehlgeschlagen, siehe Protokoll','bad');button(k,'Verbinden');
     try{d.dev?.gatt.disconnect()}catch{}}}
 
 function closed(k){clear(k);state(k,'Nicht verbunden');button(k,'Verbinden');if(k==='bike'){cp=null;target=null;$('#target').textContent='aus';ergOn(false)}log(D[k].name+': getrennt')}
@@ -115,14 +118,14 @@ function closed(k){clear(k);state(k,'Nicht verbunden');button(k,'Verbinden');if(
 async function lost(k){const d=D[k];if(!d.on||d.retry)return;d.retry=true;log(d.name+': Verbindung verloren');clear(k);
   if(k==='bike'){cp=null;target=null;$('#target').textContent='aus';ergOn(false)}
   for(let i=1;i<=5&&d.on;i++){state(k,`Verbindung verloren, neuer Versuch ${i} von 5`,'bad');await sleep(1500*i);if(!d.on)break;
-    try{await open(k);d.retry=false;return}catch(x){log(`${d.name}: Versuch ${i} – ${x.message}`)}}
+    try{await open(k);d.retry=false;return}catch(x){log(`${d.name}: Versuch ${i} – ${msg(x)}`)}}
   d.retry=false;if(d.on){d.on=false;closed(k)}}
 
 function send(label,bytes){const job=async()=>{if(!cp)return false;
     let timer;const answer=new Promise(r=>{waiting={op:bytes[0],done:r};timer=setTimeout(()=>r(-1),3000)});
     try{const b=new Uint8Array(bytes);await(cp.writeValueWithResponse?cp.writeValueWithResponse(b):cp.writeValue(b));
       const r=await answer;log(`Rolle: ${label} → ${r===1?'bestätigt':r===-1?'keine Antwort':'abgelehnt (Code '+r+')'}`);return r===1}
-    catch(x){log(`Rolle: ${label} → Fehler ${x.message}`);return false}
+    catch(x){log(`Rolle: ${label} → Fehler ${msg(x)}`);return false}
     finally{clearTimeout(timer);waiting=null}};
   return queue=queue.then(job,job)}
 async function erg(w){
@@ -139,6 +142,6 @@ ergOn(false);
 const ok=!!navigator.bluetooth, s=$('#support');
 if(!ok)s.className='bad';
 s.textContent=ok?'Dieser Browser unterstützt Bluetooth. Es kann losgehen.':!isSecureContext?'Die Seite muss über https geöffnet werden.':'Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in der App Bluefy.';
-log('Browser: '+navigator.userAgent);log('Web-Bluetooth: '+(ok?'ja':'nein'));
+log('Testseite Version 2');log('Browser: '+navigator.userAgent);log('Web-Bluetooth: '+(ok?'ja':'nein'));
 }
 </script></body></html>
