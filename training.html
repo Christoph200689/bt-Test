@@ -33,25 +33,32 @@ input{width:110px;border:1px solid #3d5a4b;background:var(--bg);padding:0 12px;t
 #rNext{text-align:center;min-height:24px}
 .ctl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:auto}.ctl button{min-height:56px;padding:0 6px}
 #log{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,monospace;background:var(--card);padding:12px;border-radius:10px;max-height:260px;overflow:auto;-webkit-user-select:text;user-select:text}
+#days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:10px 0 14px}#days button{padding:4px 0;min-height:56px;font-size:15px}#days small{display:block;font-weight:400;font-size:13px;color:inherit}#days [aria-pressed=true]{background:var(--ink);color:var(--bg)}#days .full{border-color:var(--go)}
+.nav{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:center}.nav button{min-width:46px}
+.wo.done{border-color:var(--go)}.wo ul{margin:10px 0 0;padding-left:20px}.wo li{margin-bottom:8px}.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.acts button{flex:1 1 120px}
+.red{background:#c62828!important;border-color:#c62828!important;color:#fff!important}
+#notice{position:sticky;top:0;z-index:3;background:var(--warn);color:#201600;font-weight:600;padding:12px;border-radius:10px}
+#belt{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--warn);color:#201600;padding:10px 12px;border-radius:10px;margin-bottom:12px;font-weight:600}
 summary{min-height:44px;padding:10px 0;font-weight:600}
 </style>
 </head>
 <body>
 <main id="home">
 <h1>Endurance Studio</h1>
-<p id="notice" class="bad" hidden></p>
+<p id="notice" role="alert" hidden></p>
+<div id="belt" hidden><span></span><button class="red" data-stop>Band stoppen</button></div>
+<section id="plan"></section><input type="file" id="file" accept=".json,application/json" hidden>
+<h2>Sportart und Geräte</h2>
 <div class="tabs" id="sport"><button data-s="bike">Rad</button><button data-s="run">Laufband</button></div>
 
-<h2>Geräte</h2>
 <div class="line" data-k="bike"><div><b>Rolle</b><span class="dim">Nicht verbunden</span></div><button>Verbinden</button></div>
 <div class="line" data-k="mill"><div><b>Laufband</b><span class="dim">Nicht verbunden</span></div><button>Verbinden</button></div>
+<div class="line" data-for="run"><div><b>App steuert das Band</b><span class="dim">Tempo und Steigung folgen dem Workout. Starten musst du das Band immer selbst.</span></div><button id="control">Aus</button></div>
 <div class="line" data-k="hr"><div><b>Brustgurt (optional)</b><span class="dim">Nicht verbunden</span></div><button>Verbinden</button></div>
 <div class="line"><label for="ftp" data-for="bike"><b>FTP (Watt)</b><span class="dim">Alle Zielwerte richten sich danach</span></label><label for="pace" data-for="run"><b>Schwellenpace (min/km)</b><span class="dim">Alle Zielwerte richten sich danach</span></label>
 <input id="ftp" inputmode="numeric" data-for="bike"><input id="pace" inputmode="text" data-for="run"></div>
 
-<h2>Workout</h2>
-<p class="dim" data-for="run">Das Tempo stellst du selbst am Laufband ein. Die App zeigt Ziel und Istwert und steuert das Band nicht.</p>
-<div id="list"></div>
+<details><summary>Freie Workouts ohne Plan</summary><div id="list"></div></details>
 
 <h2>Letzte Trainings</h2>
 <div id="hist"></div>
@@ -66,9 +73,11 @@ summary{min-height:44px;padding:10px 0;font-weight:600}
 <div class="grid"><div><b id="rLeft">–</b><span>Abschnitt noch</span></div><div><b id="r2">–</b><span id="r2l"></span></div><div><b id="rBpm">–</b><span>Puls</span></div></div>
 <div id="rProf"><div class="prof"></div><div id="rPos"></div></div>
 <div id="rNext" class="dim"></div>
+<button id="auto" hidden>App-Vorgabe jetzt wieder übernehmen</button>
 <div class="ctl">
 <button id="less">− 5 %</button><button id="pct" disabled>100 %</button><button id="more">+ 5 %</button>
 <button id="pause" class="main">Pause</button><button id="skip">Weiter ⏭</button><button id="end" class="stop">Beenden</button></div>
+<button id="stopBelt" class="red" data-stop style="min-height:60px">■ Band stoppen</button>
 </div>
 
 <script>
@@ -83,6 +92,9 @@ const notice=t=>{$('#notice').textContent=t;$('#notice').hidden=!t};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('es_'+k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem('es_'+k,JSON.stringify(v));return true}catch{log('Speichern nicht möglich: '+k);return false}};
 
+/* ---------- Einstellungen ---------- */
+let sport=load('sport','bike'), ftp=load('ftp',200), pace=load('pace',300);
+
 /* ---------- Workouts: [Sekunden, % von, % bis, Name, Steigung] ---------- */
 const m=60, rep=(n,a,b)=>Array.from({length:n},(_,i)=>i<n-1?[a,b]:[a]).flat();
 const WO=[
@@ -94,12 +106,12 @@ const WO=[
  {id:'r1',sport:'run',name:'Lockerer Lauf',info:'Ruhiges Tempo, 1 % Steigung',s:[[5*m,65,65,'Einlaufen',1],[30*m,75,75,'Locker',1],[5*m,65,65,'Auslaufen',1]]},
  {id:'r2',sport:'run',name:'Schwelle 4 × 6',info:'Zügige Blöcke mit Trabpausen',s:[[12*m,70,70,'Einlaufen',1],...rep(4,[6*m,98,98,'Schwelle',1],[2*m,65,65,'Trabpause',1]),[8*m,66,66,'Auslaufen',1]]},
  {id:'r3',sport:'run',name:'Hügel 6 × 2',info:'Bergauf mit 5 % Steigung',s:[[12*m,70,70,'Einlaufen',1],...rep(6,[2*m,80,80,'Bergauf',5],[2*m,62,62,'Trabpause',1]),[8*m,66,66,'Auslaufen',1]]}];
-const total=w=>w.s.reduce((a,s)=>a+s[0],0);
+const secs=x=>x[5]==='m'?x[0]/(3600/pace*(x[1]+x[2])/200/3.6):x[0], total=w=>w.s.reduce((a,x)=>a+secs(x),0);
+const left=(x,t)=>x[5]==='m'?`${Math.ceil((x[0]-t)/10)*10} m`:mmss(Math.ceil(x[0]-t)), len=x=>x[5]==='m'?x[0]+' m':mmss(x[0]);
 const color=(p,run)=>{if(run)p+=p>90?0:-12;return p<56?'#6f8a7c':p<76?'#3fa7d6':p<88?'#2ed38a':p<95?'#ffd166':p<106?'#ff9f45':'#ff5d5d'};
-const bars=w=>w.s.map(s=>{const n=s[1]===s[2]?1:6;return Array.from({length:n},(_,i)=>{const p=s[1]+(s[2]-s[1])*(n>1?i/(n-1):0);return`<i style="flex:${s[0]/n} 0 0;height:${Math.min(100,p/1.2)}%;background:${color(p,w.sport==='run')}"></i>`}).join('')}).join('');
+const bars=w=>w.s.map(s=>{const n=s[1]===s[2]?1:6;return Array.from({length:n},(_,i)=>{const p=s[1]+(s[2]-s[1])*(n>1?i/(n-1):0);return`<i style="flex:${secs(s)/n} 0 0;height:${Math.min(100,p/1.2)}%;background:${color(p,w.sport==='run')}"></i>`}).join('')}).join('');
 
-/* ---------- Einstellungen ---------- */
-let sport=load('sport','bike'), ftp=load('ftp',200), pace=load('pace',300);
+/* Eingaben */
 const parsePace=t=>{const x=/^\s*(\d{1,2})[:.,](\d{2})\s*$/.exec(t);return x&&+x[2]<60?+x[1]*60+ +x[2]:0};
 $('#ftp').value=ftp;$('#pace').value=mmss(pace);
 $('#ftp').addEventListener('change',e=>{const v=Math.round(+e.target.value);if(v>=60&&v<=600){ftp=v;save('ftp',v)}e.target.value=ftp;home()});
@@ -111,25 +123,76 @@ const V={}, seen={}; // letzte Messwerte, Zeitpunkt je Gerät
 function parseHr(v){const f=v.getUint8(0);V.bpm=f&1?v.getUint16(1,true):v.getUint8(1)}
 function parseBike(v){const f=v.getUint16(0,true);let i=2;if(!(f&1)){V.bkmh=v.getUint16(i,true)/100;i+=2}if(f&2)i+=2;
  if(f&4){V.rpm=Math.round(v.getUint16(i,true)/2);i+=2}if(f&8)i+=2;if(f&16)i+=3;if(f&32)i+=2;if(f&64)V.watt=Math.max(0,v.getInt16(i,true))}
-function parseMill(v){const f=v.getUint16(0,true);let i=2;if(!(f&1)){V.kmh=v.getUint16(i,true)/100;i+=2}if(f&2)i+=2;if(f&4)i+=3;if(f&8)V.inc=v.getInt16(i,true)/10}
+function parseMill(v){const f=v.getUint16(0,true);let i=2;if(!(f&1)){V.kmh=v.getUint16(i,true)/100;i+=2}if(f&2)i+=2;if(f&4)i+=3;if(f&8)V.inc=v.getInt16(i,true)/10;
+ if(V.kmh>=.5)observe('v',V.kmh);if(f&8)observe('inc',V.inc)}
 const D={hr:{name:'Brustgurt',svc:HRS,chr:U('2a37'),parse:parseHr},bike:{name:'Rolle',svc:FTMS,chr:U('2ad2'),parse:parseBike},mill:{name:'Laufband',svc:FTMS,chr:U('2acd'),parse:parseMill}};
-const fresh=k=>seen[k]&&performance.now()-seen[k]<5000;
+const fresh=(k,ms=5000)=>!!seen[k]&&performance.now()-seen[k]<ms;
 const limit=(p,s,what)=>{let t;return Promise.race([p,new Promise((_,r)=>t=setTimeout(()=>r(`${what}: keine Antwort nach ${s} s`),s*1000))]).finally(()=>clearTimeout(t))};
 function show(k,text,cls,btn,dis=false){const e=$(`[data-k=${k}]`);const s=$('span',e);s.textContent=text;s.className='dim '+(cls||'');$('button',e).textContent=btn;$('button',e).disabled=dis}
 
-let cp=null, waiting=null, want=null, sent=null, busy=false, refused=0;
-async function command(label,bytes){if(!cp)return false;let t;
- const answer=new Promise(r=>{waiting={op:bytes[0],done:r};t=setTimeout(()=>r(-1),3000)});
- try{const b=new Uint8Array(bytes);await limit(cp.writeValueWithResponse?cp.writeValueWithResponse(b):cp.writeValue(b),4,label);
-  const r=await answer;if(r!==1||bytes[0]!==5)log(`Rolle: ${label} → ${r===1?'bestätigt':r===-1?'keine Antwort':'abgelehnt (Code '+r+')'}`);return r===1}
- catch(x){log(`Rolle: ${label} → ${msg(x)}`);return false}finally{clearTimeout(t);waiting=null}}
+const ctl={bike:{cp:null,lock:Promise.resolve()},mill:{cp:null,lock:Promise.resolve()}};
+let want=null, sent=null, busy=false, refused=0;
+/* Liefert den FTMS-Code: 1 = bestätigt, -1 = keine Antwort, 0 = Fehler beim Senden */
+function command(k,label,bytes,quiet){const c=ctl[k];
+ const job=async()=>{if(!c.cp)return 0;let t;
+  const answer=new Promise(r=>{c.waiting={op:bytes[0],done:r};t=setTimeout(()=>r(-1),3000)});
+  try{const b=new Uint8Array(bytes);await limit(c.cp.writeValueWithResponse?c.cp.writeValueWithResponse(b):c.cp.writeValue(b),4,label);
+   const r=await answer;if(r!==1||!quiet)log(`${D[k].name}: ${label} → ${r===1?'bestätigt':r===-1?'keine Antwort':'abgelehnt (Code '+r+')'}`);return r}
+  catch(x){log(`${D[k].name}: ${label} → ${msg(x)}`);return 0}finally{clearTimeout(t);c.waiting=null}};
+ return c.lock=c.lock.then(job,job)}
+async function attach(k,svc){const c=ctl[k];c.cp=null;
+ const p=await limit(svc.getCharacteristic(U('2ad9')),10,'Steuerung suchen');
+ p.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>2&&v.getUint8(0)===0x80&&c.waiting&&c.waiting.op===v.getUint8(1))c.waiting.done(v.getUint8(2))});
+ await limit(p.startNotifications(),10,'Steuerung abonnieren');c.cp=p}
 /* Es wird immer nur der neueste Zielwert gesendet, nie eine Warteschlange alter Werte. 'free' gibt die Rolle frei. */
 async function pump(){if(busy)return;busy=true;
- try{while(cp&&want!==null&&want!==sent){const w=want;
-  const ok=w==='free'?await command('Freigeben',[1])&&await command('Steuerung anfordern',[0]):await command('Ziel '+w+' W',[5,w&255,w>>8]);
-  if(ok){sent=w;refused=0}else{refused++;if(refused>=3)break;await sleep(1000);await command('Steuerung anfordern',[0])}}}
+ try{while(ctl.bike.cp&&want!==null&&want!==sent){const w=want;
+  const ok=w==='free'?await command('bike','Freigeben',[1])===1&&await command('bike','Steuerung anfordern',[0])===1:await command('bike','Ziel '+w+' W',[5,w&255,w>>8],true)===1;
+  if(ok){sent=w;refused=0}else{refused++;if(refused>=3)break;await sleep(1000);await command('bike','Steuerung anfordern',[0])}}}
  finally{busy=false}}
 function erg(w){if(demo){want=w;return}if(w!==want){want=w;refused=0;pump()}}
+
+/* ---------- Laufband. Regeln wie in der Windows-App:
+   Die App startet das Band nie, ändert höchstens 1 km/h pro Sekunde und respektiert Änderungen am Gerät. ---------- */
+let control=load('control',false), range={v:[1,20],inc:[0,15]}, stopWarn=false;
+const M={lag:0,v:null,inc:null,last:null,lastInc:null,busy:false,hold:{v:false,inc:false},cmd:{},best:{}};
+const RULE={v:[.35,.3],inc:[.5,.5]};
+const steer=()=>control&&!!ctl.mill.cp, beltOn=()=>fresh('mill',3000)&&V.kmh>=.5;
+const commanded=(q,x)=>{M.cmd[q]=x;M.best[q]=null};
+function release(){for(const q of['v','inc']){M.hold[q]=false;commanded(q,null)}M.last=M.lastInc=null}
+function observe(q,x){const c=M.cmd[q];if(c==null||x==null||M.hold[q])return;const gap=Math.abs(x-c),b=M.best[q];
+ if(b==null||gap<b){M.best[q]=gap;return}
+ if(gap>=RULE[q][0]-1e-6&&gap>=b+RULE[q][1]-1e-6){M.hold[q]=true;log(`Laufband: ${q==='v'?'Tempo':'Steigung'} am Gerät geändert (App ${de(c)}, Gerät ${de(x)})`)}}
+async function send(label,bytes){let r=await command('mill',label,bytes);
+ if(r===5&&await command('mill','Steuerung anfordern',[0])===1)r=await command('mill',label,bytes);return r===1||r===-1}
+async function millStep(){if(M.busy||demo||!steer())return;
+ if(!beltOn()){M.last=null;commanded('v',null);if(!ride)M.v=M.inc=null;return}
+ M.busy=true;
+ try{if(M.v!=null&&!M.hold.v){const goal=clamp(M.v,range.v[0],range.v[1]);let base=M.last??V.kmh;
+   /* Band hinkt auf dem Weg zum Ziel hinterher: erst nachkommen lassen, nie zurückspringen. Nach 6 s vom echten Tempo aus neu ansetzen. */
+   if(Math.abs(V.kmh-base)>1.5){if((goal-base)*(base-V.kmh)>=0&&++M.lag<6)return;base=V.kmh}M.lag=0;
+   const d=goal-base;if(Math.abs(d)>=.05){const x=Math.round((base+clamp(d,-1,1))*10)/10,n=Math.round(x*100);
+    if(await send(`Tempo ${de(x)} km/h`,[2,n&255,n>>8])){M.last=x;commanded('v',x)}}}
+  else if(M.hold.v)M.last=null;
+  if(M.inc!=null&&!M.hold.inc){const x=Math.round(clamp(M.inc,range.inc[0],range.inc[1])*10)/10;
+   if(M.lastInc==null||Math.abs(x-M.lastInc)>=.1){const n=Math.round(x*10)&0xffff;if(await send(`Steigung ${de(x)} %`,[3,n&255,n>>8])){M.lastInc=x;commanded('inc',x)}}}
+  else if(M.hold.inc)M.lastInc=null}
+ finally{M.busy=false}}
+setInterval(()=>{millStep();beltBar()},1000);
+async function halt(kind){M.v=M.inc=null;release();
+ if(demo)return;ctl.mill.waiting?.done(-1);
+ const before=V.kmh??0;let ok=false;
+ for(let i=0;i<3&&!ok;i++){const r=await command('mill',kind===1?'STOPP':'Band pausieren',[8,kind]);ok=r===1;if(r===5)await command('mill','Steuerung anfordern',[0])}
+ await sleep(4000);stopWarn=beltOn()&&V.kmh>before-1&&before>=.5;
+ if(stopWarn){log('Laufband: reagiert nicht auf Stopp');notice('Das Band reagiert nicht. Bitte die Stopp-Taste am Gerät drücken.')}}
+function beltBar(){const on=!ride&&!demo&&steer()&&beltOn();$('#belt').hidden=!on;if(on)$('#belt span').textContent=`Band läuft noch: ${de(V.kmh)} km/h`;if(!beltOn())stopWarn=false}
+async function readRange(svc,id,q,div){try{const c=await limit(svc.getCharacteristic(U(id)),5,'Bereich'),v=await limit(c.readValue(),5,'Bereich');
+ const a=q==='v'?v.getUint16(0,true)/div:v.getInt16(0,true)/div,b=q==='v'?v.getUint16(2,true)/div:v.getInt16(2,true)/div;
+ if(b>a){range[q]=[a,b];log(`Laufband: ${q==='v'?'Tempo':'Steigung'} ${de(a)} bis ${de(b)}`)}}catch(x){log('Laufband: Bereich nicht lesbar – '+msg(x))}}
+async function setControl(on){control=on;save('control',on);release();if(!on)M.v=M.inc=null;
+ if(on&&ctl.mill.cp){const r=await command('mill','Steuerung anfordern',[0]);if(r!==1&&r!==-1){notice('Das Laufband gibt die Steuerung nicht frei.')}}home()}
+$('#control').addEventListener('click',()=>setControl(!control));
+$$('[data-stop]').forEach(b=>b.addEventListener('click',()=>{if(ride){ride.manual=true;ride.belt=true;ride.stopped=false}halt(1);if(ride)tick()}));
 
 async function open(k){const d=D[k];
  const server=await limit(d.dev.gatt.connect(),12,'Verbinden');
@@ -138,17 +201,17 @@ async function open(k){const d=D[k];
  const ses=d.ses={};
  ch.addEventListener('characteristicvaluechanged',e=>{if(d.ses!==ses)return;seen[k]=performance.now();try{d.parse(e.target.value)}catch(x){if(!d.err){d.err=1;log(d.name+': Datenpaket unlesbar – '+msg(x))}}});
  await limit(ch.startNotifications(),10,'Messwerte abonnieren');
- if(k==='bike'){cp=null;sent=null;refused=0;
-  try{const c=await limit(svc.getCharacteristic(U('2ad9')),10,'Steuerung suchen');
-   c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>2&&v.getUint8(0)===0x80&&waiting&&waiting.op===v.getUint8(1))waiting.done(v.getUint8(2))});
-   await limit(c.startNotifications(),10,'Steuerung abonnieren');cp=c;
-   if(await command('Steuerung anfordern',[0]))pump();else cp=null}
-  catch(x){cp=null;log('Rolle: Steuerung nicht verfügbar – '+msg(x))}}
+ if(k==='bike'){sent=null;refused=0;
+  try{await attach(k,svc);if(await command(k,'Steuerung anfordern',[0])===1)pump();else ctl.bike.cp=null}
+  catch(x){ctl.bike.cp=null;log('Rolle: Steuerung nicht verfügbar – '+msg(x))}}
+ if(k==='mill'){release();
+  try{await readRange(svc,'2ad4','v',100);await readRange(svc,'2ad5','inc',10);await attach(k,svc);if(control)await command(k,'Steuerung anfordern',[0])}
+  catch(x){ctl.mill.cp=null;log('Laufband: Steuerung nicht verfügbar – '+msg(x))}}
  log(`${d.name}: verbunden mit ${d.dev.name||'?'}`);
- show(k,(d.dev.name||'Verbunden')+(k==='bike'&&!cp?', ohne Steuerung':''),'on','Trennen')}
+ show(k,(d.dev.name||'Verbunden')+(k!=='hr'&&!ctl[k].cp?', ohne Steuerung':''),'on','Trennen')}
 
 async function toggle(k){const d=D[k];
- if(d.on){d.on=false;if(k==='bike'&&cp)await command('Freigeben',[1]);try{d.dev.gatt.disconnect()}catch{}off(k);log(d.name+': getrennt');return}
+ if(d.on){d.on=false;if(k==='bike'&&ctl.bike.cp)await command(k,'Freigeben',[1]);try{d.dev.gatt.disconnect()}catch{}off(k);log(d.name+': getrennt');return}
  if(!navigator.bluetooth){notice('Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in der App Bluefy oder probiere die Demo.');return}
  notice('');let step='Auswahl';
  try{const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[HRS,FTMS]});
@@ -157,7 +220,7 @@ async function toggle(k){const d=D[k];
   show(k,'Verbinde …','','Verbinde …',true);await open(k);d.on=true;awake()}
  catch(x){log(`${d.name}: ${step} – ${msg(x)}`);try{d.dev?.gatt.disconnect()}catch{}
   off(k);if(step==='Verbindung')show(k,'Hat nicht geklappt. Gerät wecken und noch einmal versuchen.','bad','Verbinden')}}
-function off(k){D[k].ses=null;seen[k]=0;if(k==='bike'){cp=null;sent=null}show(k,'Nicht verbunden','','Verbinden')}
+function off(k){D[k].ses=null;seen[k]=0;if(ctl[k])ctl[k].cp=null;if(k==='bike')sent=null;if(k==='mill')release();show(k,'Nicht verbunden','','Verbinden')}
 async function lost(k){const d=D[k];if(!d.on||d.retry)return;d.retry=true;off(k);log(d.name+': Verbindung verloren');
  for(let i=1;d.on&&i<=(ride?60:5);i++){show(k,`Verbindung verloren, Versuch ${i}`,'bad','Abbrechen');await sleep(i<4?1500:4000);if(!d.on)break;
   try{await open(k);if(!d.on){try{d.dev.gatt.disconnect()}catch{}off(k)}d.retry=false;return}catch(x){log(`${d.name}: Versuch ${i} – ${msg(x)}`)}}
@@ -173,16 +236,16 @@ const pctAt=(s,t)=>s[1]+(s[2]-s[1])*Math.min(1,t/s[0]);
 const watts=p=>clamp(Math.round(ftp*p/100*ride.k/5)*5,40,700);
 const goalKmh=p=>3600/pace*p/100*ride.k;
 
-function start(w,isDemo){
+function start(w,isDemo,sid){
  const k=w.sport==='bike'?'bike':'mill';
- if(!isDemo&&!D[k].on){notice(`Bitte zuerst ${w.sport==='bike'?'die Rolle':'das Laufband'} verbinden.`);window.scrollTo(0,0);return}
- notice('');demo=isDemo;for(const x in V)delete V[x];
+ if(!isDemo&&!D[k].on){notice(`Bitte zuerst ${w.sport==='bike'?'die Rolle':'das Laufband'} verbinden.`);sport=w.sport;home();$('#sport').scrollIntoView();return}
+ notice('');demo=isDemo;if(demo)for(const x in V)delete V[x];release();M.v=M.inc=null;stopWarn=false;
  try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();audio.resume()}catch{}
- ride={w,i:0,t:0,el:0,k:1,state:'wait',manual:false,last:performance.now(),acc:0,idle:0,rows:[],began:Date.now(),saved:0,ftp,pace};
+ ride={w,sid,dist:0,i:0,t:0,el:0,k:1,state:'wait',manual:false,last:performance.now(),acc:0,idle:0,rows:[],began:Date.now(),saved:0,ftp,pace};
  $('#home').hidden=true;$('#ride').hidden=false;window.scrollTo(0,0);
  $('#rName').textContent=w.name+(demo?' (Demo)':'');$('#rProf .prof').innerHTML=bars(w);
  $('#r2l').textContent=w.sport==='bike'?'Trittfrequenz':'Steigung (%)';
- log(`Training gestartet: ${w.name}${demo?' (Demo)':''}`);awake();clearInterval(timer);timer=setInterval(tick,250);tick()}
+ $('#stopBelt').hidden=demo||w.sport!=='run'||!steer();log(`Training gestartet: ${w.name}${demo?' (Demo)':''}`);awake();clearInterval(timer);timer=setInterval(tick,250);tick()}
 let timer;
 
 function simulate(){const n=performance.now(),s=ride.w.s[ride.i],p=pctAt(s,ride.t),wob=Math.sin(n/900)*3;
@@ -195,43 +258,51 @@ function tick(){if(!ride)return;const now=performance.now();let dt=(now-ride.las
  if(demo)simulate();
  const bike=ride.w.sport==='bike', live=fresh(main()), moving=live&&(bike?(V.watt>15||V.rpm>20):V.kmh>.5);
  ride.idle=moving?0:ride.idle+dt;
+ if(ride.belt){if(!live||!moving)ride.stopped=live;else if(ride.stopped){ride.belt=ride.manual=ride.stopped=false}}
  if(ride.manual)ride.state='pause';
  else if(!live)ride.state='signal';
  else if(ride.state==='run'){if(ride.idle>=3)ride.state='wait'}
  else if(moving)ride.state='run';
  else ride.state='wait';
- if(ride.state==='run'){const s=ride.w.s[ride.i],left=s[0]-ride.t;
-  ride.t+=dt;ride.el+=dt;ride.acc+=dt;
-  const l2=s[0]-ride.t;for(const x of[3,2,1])if(left>x&&l2<=x)beep(660);
+ if(ride.state==='run'){const s=ride.w.s[ride.i],before=s[0]-ride.t,m=s[5]==='m',go=bike?0:V.kmh/3.6*dt;
+  ride.dist+=go;ride.t+=m?go:dt;ride.el+=dt;ride.acc+=dt;
+  const l2=s[0]-ride.t;if(!m)for(const x of[3,2,1])if(before>x&&l2<=x)beep(660);
   if(ride.acc>=1){ride.acc-=1;ride.rows.push([Math.round((Date.now()-ride.began)/1000),bike?V.watt??0:0,bike?V.rpm??0:0,fresh('hr')?V.bpm??0:0,Math.round((bike?V.bkmh??0:V.kmh??0)*10)/10]);
    if(!demo&&ride.rows.length%10===0)save('open',pack())}
-  if(l2<=0){ride.t=0;ride.i++;beep(990,.35);if(ride.i>=ride.w.s.length){finish(true);return}}}
+  if(l2<=0){ride.t=0;ride.i++;release();beep(990,.35);if(ride.i>=ride.w.s.length){finish(true);return}}}
  if(bike){const p=pctAt(ride.w.s[ride.i],ride.t);erg(ride.state==='run'?watts(p):Math.min(50,watts(p)))}
+ else{const x=ride.w.s[ride.i];if(ride.state==='run'){M.v=Math.round(goalKmh(pctAt(x,ride.t))*10)/10;M.inc=x[4]??1}else M.v=M.inc=null}
  draw(live)}
 
 function draw(live){const r=ride,bike=r.w.sport==='bike',s=r.w.s[r.i],p=pctAt(s,r.t),tot=total(r.w);
- const done=r.w.s.slice(0,r.i).reduce((a,x)=>a+x[0],0)+r.t,n=r.w.s[r.i+1];
+ const done=r.w.s.slice(0,r.i).reduce((a,x)=>a+secs(x),0)+r.t/s[0]*secs(s),n=r.w.s[r.i+1];
  $('#rTotal').textContent=`${mmss(r.el)} gefahren, noch ${mmss(tot-done)}`.replace('gefahren',bike?'gefahren':'gelaufen');
  $('#rMain').textContent=!live?'–':bike?V.watt??'–':paceOf(V.kmh??0);
  $('#rGoal').textContent=bike?`Ziel ${watts(p)} W`:`Ziel ${paceOf(goalKmh(p))} /km (${de(goalKmh(p))} km/h), ${s[4]} %`;
- $('#rLeft').textContent=mmss(Math.ceil(s[0]-r.t));
+ $('#rLeft').textContent=left(s,r.t);
  $('#r2').textContent=!live?'–':bike?V.rpm??'–':V.inc!=null?de(V.inc):'–';
  $('#rBpm').textContent=fresh('hr')?V.bpm:'–';
  $('#rPos').style.left=Math.min(100,done/tot*100)+'%';
- $('#rNext').textContent=n?`Danach: ${n[3]}, ${mmss(n[0])}, ${bike?watts(n[1])+' W':paceOf(goalKmh(n[1]))+' /km, '+n[4]+' %'}`:'Letzter Abschnitt';
+ $('#rNext').textContent=n?`Danach: ${n[3]}, ${len(n)}, ${bike?watts(n[1])+' W':paceOf(goalKmh(n[1]))+' /km, '+n[4]+' %'}`:'Letzter Abschnitt';
  $('#pct').textContent=Math.round(r.k*100)+' %';
  $('#pause').textContent=r.manual?'Fortsetzen':'Pause';
  const e=$('#rMsg');let t=s[3],w=false;
- if(r.state==='pause'){t='Pause'}
- else if(r.state==='signal'){t=(bike?'Keine Daten von der Rolle.':'Keine Daten vom Laufband.')+' Zeit angehalten, verbinde neu …';w=true}
+ if(stopWarn){t='Das Band reagiert nicht. Bitte die Stopp-Taste am Gerät drücken.';w=true}
+ else if(r.state==='pause'){t=r.belt?'Pause. Starte das Band am Gerät, dann geht es weiter.':'Pause'}
+ else if(r.state==='signal'){t=bike?'Keine Daten von der Rolle. Zeit angehalten, verbinde neu …':'Keine Verbindung. Das Band kann weiterlaufen, bediene es am Gerät. Verbinde neu …';w=true}
  else if(r.state==='wait'){t=bike?(r.el?'Pausiert. Weiter treten, dann geht es weiter.':'Lostreten, dann startet das Workout.'):(r.el?'Pausiert. Das Band steht.':'Band starten, dann beginnt das Workout.')}
- else if(bike&&!demo&&(!cp||refused>=3)){t='Rolle nimmt keine Zielwerte an. Bitte trennen und neu verbinden.';w=true}
+ else if(bike&&!demo&&(!ctl.bike.cp||refused>=3)){t='Rolle nimmt keine Zielwerte an. Bitte trennen und neu verbinden.';w=true}
+ else if(!bike&&!demo&&control&&!ctl.mill.cp){t='Das Band lässt sich gerade nicht steuern. Tempo bitte am Gerät einstellen.';w=true}
+ else if(!bike&&(M.hold.v||M.hold.inc)){t=`${M.hold.v?'Tempo':'Steigung'} am Gerät geändert. Die App übernimmt beim nächsten Abschnitt.`}
+ else if(!bike&&!demo&&!control)t+=' (Tempo selbst einstellen)';
+ $('#auto').hidden=bike||!(M.hold.v||M.hold.inc);
  e.textContent=t;e.className=w?'warn':''}
 
-$('#less').addEventListener('click',()=>{ride.k=clamp(ride.k-.05,.5,1.3);tick()});
-$('#more').addEventListener('click',()=>{ride.k=clamp(ride.k+.05,.5,1.3);tick()});
-$('#pause').addEventListener('click',()=>{ride.manual=!ride.manual;if(!ride.manual)ride.state='wait';tick()});
-$('#skip').addEventListener('click',()=>{ride.i++;ride.t=0;if(ride.i>=ride.w.s.length){ride.i--;finish(true)}else tick()});
+$('#less').addEventListener('click',()=>{ride.k=clamp(ride.k-.05,.5,1.3);release();tick()});
+$('#more').addEventListener('click',()=>{ride.k=clamp(ride.k+.05,.5,1.3);release();tick()});
+$('#auto').addEventListener('click',()=>{release();tick()});
+$('#pause').addEventListener('click',()=>{ride.manual=!ride.manual;ride.belt=ride.stopped=false;if(ride.manual&&ride.w.sport==='run'&&!demo&&steer()&&beltOn()){ride.belt=true;halt(2)}if(!ride.manual)ride.state='wait';tick()});
+$('#skip').addEventListener('click',()=>{ride.i++;ride.t=0;release();if(ride.i>=ride.w.s.length){ride.i--;finish(true)}else tick()});
 let sure=0;$('#end').addEventListener('click',()=>{if(Date.now()-sure<4000){sure=0;$('#end').textContent='Beenden';finish(false);return}
  sure=Date.now();$('#end').textContent='Wirklich?';setTimeout(()=>{$('#end').textContent='Beenden'},4000)});
 
@@ -246,11 +317,14 @@ function stats(a){const W=a.rows.map(r=>r[1]),H=a.rows.map(r=>r[3]).filter(Boole
 const text=a=>{const s=stats(a);return[mmss(s.sec),...(a.sport==='bike'?[`Ø ${s.watt} W`,`NP ${s.np} W`,`TSS ${s.tss}`]:[`${de(s.km,2)} km`,s.pace?`Ø ${mmss(s.pace)} /km`:'']),s.bpm?`Ø ${s.bpm} bpm`:''].filter(Boolean).join(', ')};
 function keep(a){const h=load('rides',[]).filter(x=>x.id!==a.id);h.unshift(a);while(h.length>20)h.pop();
  while(!save('rides',h)&&h.length>1)h.pop();}
-function finish(all){const a=pack(),d=demo;clearInterval(timer);if(a.sport==='bike'){erg('free')}
+function finish(all){const a=pack(),d=demo,{sid,el,w}=ride;clearInterval(timer);if(a.sport==='bike'){erg('free')}
  log(`Training ${all?'abgeschlossen':'beendet'}: ${a.rows.length?text(a):'keine Daten'}`);
- ride=null;demo=false;if(d){want=null;for(const k in seen)seen[k]=0}
+ ride=null;demo=false;release();M.v=M.inc=null;if(a.sport==='run'&&!d&&steer()&&beltOn()){M.v=Math.min(5,V.kmh);M.inc=0}
+ if(!d&&sid&&el>=.7*total(w))mark(sid,true);
+ if(d){want=null;for(const k in seen)seen[k]=0}
  if(!d&&a.rows.length>=10)keep(a);if(!d)try{localStorage.removeItem('es_open')}catch{}
  $('#ride').hidden=true;$('#home').hidden=false;home();
+ if(!d&&w.ramp&&a.rows.length>=480){let best=0;for(let i=60;i<=a.rows.length;i++)best=Math.max(best,avg(a.rows.slice(i-60,i).map(x=>x[1])));notice(`FTP-Test: beste Minute ${Math.round(best)} W, daraus ergibt sich eine FTP von ${Math.round(best*.75)} W. Trage sie unten und am PC ein.`)}
  if(d)notice('Demo beendet, sie wurde nicht gespeichert.');window.scrollTo(0,0)}
 function tcx(a){let dist=0,last='';const iso=s=>new Date(a.id+s*1000).toISOString(),s=stats(a);
  const pts=a.rows.map(r=>{dist+=r[4]/3.6;return`<Trackpoint><Time>${iso(r[0])}</Time><DistanceMeters>${dist.toFixed(1)}</DistanceMeters>${r[3]?`<HeartRateBpm><Value>${r[3]}</Value></HeartRateBpm>`:''}${a.sport==='bike'?`<Cadence>${Math.min(254,r[2])}</Cadence><Extensions><TPX xmlns="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Watts>${r[1]}</Watts></TPX></Extensions>`:''}</Trackpoint>`}).join('\n');
@@ -259,21 +333,66 @@ async function share(a){const f=new File([tcx(a)],`training-${new Date(a.id).toI
  try{if(navigator.canShare?.({files:[f]})){await navigator.share({files:[f]});return}}catch(x){if(x?.name==='AbortError')return;log('Teilen: '+msg(x))}
  const l=document.createElement('a');l.href=URL.createObjectURL(f);l.download=f.name;l.click()}
 
-function home(){save('sport',sport);
+/* ---------- Trainingsplan (triplan.json aus Endurance Studio) ---------- */
+const EX={"halo":["Halo",false,false,"KB um den Kopf kreisen, Rumpf fest – Schultern mobilisieren."],"hinge":["Hüftbeuge ohne Gewicht",false,false,"Po nach hinten, Rücken lang – Hüfte aufwärmen."],"wgs":["World's Greatest Stretch",false,true,"Ausfallschritt, Ellbogen zum Fuß, aufdrehen."],"swing":["Kettlebell Swing (beidhändig)",false,false,"Aus der Hüfte schnappen, Arme nur führen."],"double_swing":["Swing mit beiden KB",false,false,"Eine KB pro Hand, explosive Hüftstreckung."],"goblet":["Goblet Squat (beide KB)",false,false,"Beide Glocken vor der Brust, tief und aufrecht."],"front_squat":["Frontkniebeuge 2 × KB, 3 s ab",false,false,"Zwei KB in Rackposition, 3 s absenken."],"split_squat":["Bulgarian Split Squat",false,true,"Hinterer Fuß erhöht, KB in beiden Händen."],"sl_rdl":["Einbeiniges Kreuzheben",false,true,"KB gegenüber dem Standbein, Hüfte bleibt gerade."],"step_up":["Step-up auf Stuhl/Bank",false,true,"Ganzer Fuß auf der Erhöhung, kein Abdrücken unten."],"lunge":["Rückwärts-Ausfallschritt",false,true,"KB in den Händen, Knie über dem Fuß."],"calf":["Wadenheben einbeinig",false,true,"KB in einer Hand, langsam runter – Achillessehne."],"glute_bridge":["Hüftbrücke einbeinig",false,true,"KB auf der Hüfte, oben 2 s halten."],"row":["Vorgebeugtes Rudern einarmig",false,true,"Rücken flach, Ellbogen zur Hüfte."],"double_row":["Rudern mit beiden KB",false,false,"Vorgebeugt, Schulterblätter zusammen."],"press":["Schulterdrücken einarmig",false,true,"Rumpf fest, KB über den Kopf, Ellbogen gestreckt."],"pushup":["Liegestütz an den KB",false,false,"Körper wie ein Brett, Brust zwischen die Griffe."],"pullover":["Pullover am Boden",false,false,"Arme lang hinter den Kopf – Latissimus fürs Schwimmen."],"ytw":["Y-T-W liegend (leicht)",false,false,"Bauchlage, Daumen oben – Schulterstabilität."],"tgu":["Turkish Get-up",false,true,"Langsam, Blick zur KB – Ganzkörperstabilität."],"deadbug":["Deadbug mit KB",false,true,"Lendenwirbelsäule bleibt am Boden."],"side_plank":["Seitstütz",true,true,"Hüfte hoch, Körper eine Linie."],"plank_drag":["Plank mit KB-Durchziehen",false,true,"Hüfte ruhig halten."],"suitcase":["Suitcase Carry",true,true,"Eine KB seitlich tragen, aufrecht gehen."],"farmer":["Farmer's Walk mit beiden KB",true,false,"Aufrecht, kurze Schritte, Schultern tief."],"pallof":["Halte-Rotation (Russian Twist langsam)",false,true,"Langsam, Rumpf kontrolliert."]};
+const EQ={"board":"Brett","fins":"Flossen","snorkel":"Schnorchel","buoy":"Pullbuoy","paddles":"Paddles"}, DR={"bubbles":["Ausatmen unter Wasser (Blubbern)","Unter Wasser komplett ausatmen – dann reicht über Wasser ein kurzer Atemzug."],"glide":["Gleiten in Streckhaltung","Lang machen wie ein Pfeil. Bauchnabel leicht einziehen, Po oben halten."],"kick_board":["Kraulbeine mit Brett","Kleiner, schneller Beinschlag. Die Fersen brechen gerade so die Wasseroberfläche."],"kick_snorkel":["Beine mit Schnorchel, Arme vorne","Brust leicht ins Wasser drücken – dann kommen Hüfte und Beine hoch."],"side_kick":["Seitlage-Beinschlag","Ein Auge bleibt beim Atmen im Wasser. Kopf liegt auf dem vorderen Arm."],"breath_board":["Atemübung am Brett (einarmig)","Einatmen, wenn die Hand am Oberschenkel vorbeistreicht. Kopf dreht mit dem Körper."],"snorkel_free":["Kraul mit Schnorchel und Flossen","Langer Zug, ruhiger Kopf. Zähl die Züge pro Bahn – weniger ist besser."],"free_fins":["Kraul mit Flossen","Atmen durch Drehen, nicht durch Heben. Ausatmen nicht vergessen."],"catch_up":["Abschlagschwimmen","Lang machen und gleiten. Die vordere Hand bleibt aktiv auf Schulterhöhe."],"single_arm":["Einarmig Kraul","Hüfte und Schulter drehen mit jedem Zug mit."],"fist":["Faustschwimmen","Hoher Ellbogen unter Wasser – der Unterarm zeigt früh nach unten."],"zipper":["Reißverschluss","Ellbogen hoch, Hand locker und nah am Körper."],"pull_buoy":["Armzug mit Pull Buoy","Rumpf leicht anspannen, damit die Beine nicht pendeln."],"pull_snorkel":["Pull Buoy und Schnorchel","Hand taucht vor der Schulter ein, nicht vor dem Kopf."],"pull_paddles":["Pull Buoy und Paddles","Die Hand „verankert“ sich im Wasser, der Körper zieht sich daran vorbei."],"kick_back":["Rückenbeine mit Flossen","Ohren im Wasser, Hüfte oben."],"free":["Kraul","Langsam und gleichmäßig. Lieber 25 m sauber als 50 m mit Kampf."],"choice":["Locker nach Wahl","Ankommen, locker werden."]};
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const shift=(t,n)=>{const d=new Date(t+'T12:00:00');d.setDate(d.getDate()+n);return iso(d)};
+const fmt=(t,o)=>new Date(t+'T12:00:00').toLocaleDateString('de-DE',o);
+let plan=load('plan',null), done=load('done',{}), day=iso(new Date()), openS=null;
+const sessions=()=>plan?plan.weeks.flatMap(w=>w.sessions):[];
+const isDone=x=>done[x.id]??x.done;
+function mark(id,v){done[id]=v;save('done',done)}
+function toWorkout(x){const k=x.workout;if(!['bike','run'].includes(x.sport)||!k?.steps?.length)return null;
+ return{id:x.id,sport:x.sport,name:x.title,ramp:k.session_type==='ramp_test',s:k.steps.map(q=>[q.mode==='distance'?q.distance:q.duration,q.start,q.end,q.label||q.kind,q.incline??1,q.mode==='distance'?'m':'s'])}}
+function detail(x){const k=x.workout||{};let h=k.description?`<p class="dim" style="margin-top:10px">${esc(k.description)}</p>`:'';
+ if(x.sport==='strength'){const li=i=>{const e=EX[i.ex]||[i.ex,false,false,''];return`<li><b>${esc(i.amount)} ${e[1]?'s':'×'} ${esc(e[0])}</b>${e[2]?', je Seite':''}<br><span class="dim">${esc(e[3])}</span></li>`};
+  h+=`<b>Aufwärmen</b><ul>${(k.warmup||[]).map(li).join('')}</ul><b>${esc(k.rounds)} Runden</b> <span class="dim">(${esc(k.rest)} s Pause, ${esc(k.round_rest)} s zwischen den Runden)</span><ul>${(k.items||[]).map(li).join('')}</ul>`}
+ else if(x.sport==='swim')h+='<ul>'+(k.sets||[]).map(q=>{const d=DR[q.drill]||[{free:'Kraul',choice:'Beliebige Lage',kick:'Beine',back:'Rücken'}[q.drill||q.stroke]||q.label||'Schwimmen',''];
+  return`<li><b>${esc(q.reps)} × ${q.time?mmss(q.time):esc(q.dist)+' m'} ${esc(d[0])}</b>${q.label?', '+esc(q.label):''}${q.rest?`, ${esc(q.rest)} s Pause`:''}${q.equip?.length?`<br>Mit: ${esc(q.equip.map(z=>EQ[z]||z).join(', '))}`:''}${d[1]?`<br><span class="dim">${esc(d[1])}</span>`:''}</li>`}).join('')+'</ul>';
+ else{const w=toWorkout(x);if(w)h+='<ul>'+w.s.map(q=>{const g=p=>x.sport==='bike'?Math.round(ftp*p/100/5)*5+' W':paceOf(3600/pace*p/100)+' /km';return`<li>${len(q)} ${esc(q[3])}: ${g(q[1])}${q[1]!==q[2]?' bis '+g(q[2]):''}${x.sport==='run'?`, ${de(q[4],q[4]%1?1:0)} %`:''}</li>`}).join('')+'</ul>'}
+ return h}
+const NAME={bike:'Rad',run:'Laufen',swim:'Schwimmen',strength:'Kraft',race:'Wettkampf'};
+function drawPlan(){const today=iso(new Date());
+ if(!plan){$('#plan').innerHTML='<h2 style="margin-top:0">Trainingsplan</h2><p>Lade deinen Plan aus Endurance Studio (triplan.json). Er bleibt nur auf diesem Gerät.</p><button class="main" data-load>Plan laden</button>';return}
+ const mon=shift(day,-((new Date(day+'T12:00:00').getDay()+6)%7)),wk=plan.weeks.find(w=>w.start===mon),all=sessions(),of=t=>all.filter(x=>x.date===t);
+ $('#plan').innerHTML=`<div class="nav"><button data-day="${shift(day,-7)}" aria-label="Woche zurück">‹</button><div><b>${day===today?'Heute, ':''}${fmt(day,{weekday:'long',day:'numeric',month:'long'})}</b><br><span class="dim">${wk?`${esc(wk.label)}, Woche ${esc(wk.index)}: ${wk.sessions.filter(isDone).length} von ${wk.sessions.length} erledigt`:'Außerhalb des Plans'}</span></div><button data-day="${shift(day,7)}" aria-label="Woche vor">›</button></div>
+ <div id="days">${[0,1,2,3,4,5,6].map(i=>{const t=shift(mon,i),q=of(t);return`<button data-day="${t}" aria-pressed="${t===day}" class="${q.length&&q.every(isDone)?'full':''}">${fmt(t,{weekday:'short'}).slice(0,2)}<small>${q.length?q.every(isDone)?'✓':q.length+'×':'frei'}</small></button>`}).join('')}</div>`
+ +(of(day).map(x=>{const w=toWorkout(x),ok=isDone(x);return`<div class="wo ${ok?'done':''}"><div class="top"><strong>${esc(x.title)}</strong><span>${x.minutes?esc(x.minutes)+' min':''}</span></div><div class="dim">${NAME[x.sport]||esc(x.sport)}${x.env==='outdoor'?', draußen geplant':''}${x.brick?', Koppeleinheit':''}${ok?', erledigt':''}</div>${w?`<div class="prof">${bars(w)}</div>`:''}
+ <div class="acts">${w?`<button class="main" data-go="${esc(x.id)}">Starten</button>`:''}${x.workout?`<button data-det="${esc(x.id)}">${openS===x.id?'Weniger':'Details'}</button>`:''}${w&&openS===x.id?`<button data-demo="${esc(x.id)}">Demo</button>`:''}<button data-done="${esc(x.id)}">${ok?'Nicht erledigt':'Erledigt'}</button></div>${openS===x.id?detail(x):''}</div>`}).join('')||'<p>Heute steht nichts im Plan.</p>'.replace('Heute',day===today?'Heute':'An diesem Tag'))
+ +`<p class="dim">Plan geladen am ${esc(plan.loaded)}. <button data-load style="min-height:44px">Neu laden</button>${day!==today?` <button data-day="${today}">Zu heute</button>`:''}</p>`}
+$('#plan').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,find=id=>sessions().find(x=>x.id===id);
+ if('load'in d){$('#file').click();return}
+ if(d.day){day=d.day;openS=null}else if(d.det)openS=openS===d.det?null:d.det;else if(d.done)mark(d.done,!isDone(find(d.done)));
+ else if(d.go||d.demo){start(toWorkout(find(d.go||d.demo)),!!d.demo,d.go||null);return}
+ drawPlan()});
+$('#file').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{const t=JSON.parse(await f.text());if(!Array.isArray(t.weeks)||!t.weeks.every(w=>w.start&&Array.isArray(w.sessions)))throw 'Das ist kein Trainingsplan aus Endurance Studio.';
+  const p={name:t.name,loaded:new Date().toLocaleDateString('de-DE'),weeks:t.weeks.map(w=>({start:w.start,label:w.label,index:w.index,sessions:w.sessions.map(({id,date,sport,title,minutes,env,brick,done,workout})=>({id,date,sport,title,minutes,env,brick,done,workout}))}))};
+  plan=p;const ok=save('plan',p),q=t.profile||{};
+  if(q.ftp>=60&&q.ftp<=600){ftp=q.ftp;save('ftp',ftp);$('#ftp').value=ftp}
+  if(q.threshold_kmh>=5&&q.threshold_kmh<=24){pace=Math.round(3600/q.threshold_kmh);save('pace',pace);$('#pace').value=mmss(pace)}
+  day=iso(new Date());log(`Plan geladen: ${t.name}, ${sessions().length} Einheiten`);home();
+  notice(ok?'':'Plan geladen, aber der Browser konnte ihn nicht speichern. Nach dem Schließen ist er weg.')}
+ catch(x){notice('Plan konnte nicht geladen werden: '+msg(x))}});
+
+function home(){save('sport',sport);drawPlan();
+ $('#control').textContent=control?'Ein':'Aus';$('#control').className=control?'main':'';$('#control').setAttribute('aria-pressed',control);
  $$('#sport button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===sport));
  $$('[data-for]').forEach(e=>e.hidden=e.dataset.for!==sport);
  $('[data-k=bike]').hidden=sport!=='bike';$('[data-k=mill]').hidden=sport!=='run';
  $('#list').innerHTML=WO.filter(w=>w.sport===sport).map(w=>{const hi=Math.max(...w.s.map(s=>Math.max(s[1],s[2])));
   return`<div class="wo"><div class="top"><strong>${w.name}</strong><span>${Math.round(total(w)/60)} min</span></div><div class="dim">${w.info}, bis ${sport==='bike'?Math.round(ftp*hi/100/5)*5+' W':paceOf(3600/pace*hi/100)+' /km'}</div><div class="prof">${bars(w)}</div><div class="tabs" style="margin:12px 0 0"><button class="main" data-go="${w.id}">Starten</button><button data-demo="${w.id}">Demo</button></div></div>`}).join('');
  const h=load('rides',[]);
- $('#hist').innerHTML=h.length?h.map(a=>`<div class="line"><div><b>${a.name}</b><span class="dim">${new Date(a.id).toLocaleDateString('de-DE')}: ${text(a)}</span></div><button data-share="${a.id}">Teilen</button></div>`).join(''):'<p class="dim">Noch kein Training gespeichert. Gespeichert wird nur auf diesem iPhone.</p>'}
+ $('#hist').innerHTML=h.length?h.map(a=>`<div class="line"><div><b>${esc(a.name)}</b><span class="dim">${new Date(a.id).toLocaleDateString('de-DE')}: ${text(a)}</span></div><button data-share="${a.id}">Teilen</button></div>`).join(''):'<p class="dim">Noch kein Training gespeichert. Gespeichert wird nur auf diesem iPhone.</p>'}
 $('#sport').addEventListener('click',e=>{const b=e.target.closest('button');if(b){sport=b.dataset.s;notice('');home()}});
 $('#list').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.go||b.dataset.demo;start(WO.find(w=>w.id===id),!!b.dataset.demo)});
 $('#hist').addEventListener('click',e=>{const b=e.target.closest('[data-share]');if(b)share(load('rides',[]).find(a=>a.id===+b.dataset.share))});
 $('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));$('#copied').textContent='Kopiert'}catch{$('#copied').textContent='Bitte Text markieren und kopieren'}});
 document.addEventListener('visibilitychange',()=>{if(ride||Object.values(D).some(d=>d.on)){log(document.hidden?'Seite im Hintergrund':'Seite wieder sichtbar');if(!document.hidden)awake()}});
 
-log('Trainingsansicht Version 1');log('Browser: '+navigator.userAgent);
+log('Trainingsansicht Version 2');log('Browser: '+navigator.userAgent);
 const rest=load('open',null);if(rest?.rows?.length>=10){keep(rest);log('Unterbrochenes Training gerettet: '+rest.name)}try{localStorage.removeItem('es_open')}catch{}
 if(!navigator.bluetooth)notice('Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in der App Bluefy. Die Demo läuft auch hier.');
 home();
