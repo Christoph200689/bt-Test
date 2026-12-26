@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bluetooth-Test</title>
+<style>
+:root{color-scheme:dark;--bg:#07130d;--ink:#f2fbf6;--dim:#9db8aa;--line:#24382d;--go:#2ed38a;--bad:#ff8a7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:20px 16px 48px}
+h1{font-size:32px;line-height:1.1;margin:0 0 12px}h2{font-size:20px;margin:0}
+p{margin:0 0 10px}.dim{color:var(--dim);font-size:14px}
+#support{padding:12px 14px;border-radius:10px;background:#123324}#support.bad{background:#4a1d17}
+section{border-top:1px solid var(--line);padding:18px 0}
+.head,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.head{justify-content:space-between}
+button{font:600 16px/1 inherit;font-family:inherit;min-height:46px;padding:0 16px;border:1px solid #3d5a4b;border-radius:10px;background:#15291f;color:var(--ink)}
+button.main{background:var(--go);color:#04120b;border-color:var(--go)}button:disabled{opacity:.4}
+button:focus-visible{outline:3px solid #fff}
+.vals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 6px}
+.vals b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}.vals span{font-size:13px;color:var(--dim)}
+.state{font-size:14px;color:var(--dim);margin:4px 0 0}.state.on{color:var(--go)}.state.bad{color:var(--bad)}
+#log{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,monospace;background:#0d1e15;padding:12px;border-radius:10px;max-height:300px;overflow:auto;-webkit-user-select:text;user-select:text}
+label{display:flex;gap:10px;align-items:center;min-height:44px}input{width:22px;height:22px}
+</style>
+</head>
+<body><main>
+<h1>Bluetooth-Test</h1>
+<p id="support">Prüfe Browser …</p>
+
+<section id="hr"><div class="head"><h2>Brustgurt</h2><button class="main" data-c="hr">Verbinden</button></div>
+<p class="state">Nicht verbunden</p>
+<div class="vals"><div><b data-v="bpm">–</b><span>Puls (bpm)</span></div></div><p class="dim gap"></p></section>
+
+<section id="bike"><div class="head"><h2>Rolle</h2><button class="main" data-c="bike">Verbinden</button></div>
+<p class="state">Nicht verbunden</p>
+<div class="vals"><div><b data-v="watt">–</b><span>Watt</span></div><div><b data-v="rpm">–</b><span>Trittfrequenz</span></div><div><b data-v="kmh">–</b><span>km/h</span></div></div><p class="dim gap"></p>
+<p>Zielleistung: <strong id="target">aus</strong></p>
+<div class="row" id="erg"><button data-w="100">100 W</button><button data-w="150">150 W</button><button data-w="200">200 W</button><button data-d="-10">−10</button><button data-d="10">+10</button><button data-off>Freigeben</button></div></section>
+
+<section id="mill"><div class="head"><h2>Laufband</h2><button class="main" data-c="mill">Verbinden</button></div>
+<p class="state">Nicht verbunden</p>
+<div class="vals"><div><b data-v="kmh">–</b><span>km/h</span></div><div><b data-v="pace">–</b><span>min/km</span></div><div><b data-v="inc">–</b><span>Steigung (%)</span></div></div><p class="dim gap"></p>
+<p class="dim">Hier wird nur gelesen. Die Seite kann das Band weder starten noch verstellen.</p></section>
+
+<section><label><input type="checkbox" id="all"> Alle Geräte in der Nähe anzeigen, falls meins in der Liste fehlt</label></section>
+<section><div class="head"><h2>Protokoll</h2><button id="copy">Kopieren</button></div><p class="dim" id="copied" role="status"></p><div id="log"></div></section>
+</main>
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s), lines=[], sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const log=t=>{lines.push(new Date().toLocaleTimeString('de-DE')+'  '+t);if(lines.length>400)lines.shift();$('#log').textContent=lines.join('\n');$('#log').scrollTop=1e6};
+const FTMS=0x1826, HRS=0x180d;
+const de=(n,d=1)=>n.toFixed(d).replace('.',',');
+
+function parseHr(v){const f=v.getUint8(0);return{bpm:f&1?v.getUint16(1,true):v.getUint8(1)}}
+function parseBike(v){const f=v.getUint16(0,true);let i=2;const o={};
+  if(!(f&1)){o.kmh=de(v.getUint16(i,true)/100);i+=2}
+  if(f&2)i+=2;
+  if(f&4){o.rpm=Math.round(v.getUint16(i,true)/2);i+=2}
+  if(f&8)i+=2; if(f&16)i+=3; if(f&32)i+=2;
+  if(f&64)o.watt=v.getInt16(i,true);
+  return o}
+function parseMill(v){const f=v.getUint16(0,true);let i=2;const o={};
+  if(!(f&1)){const k=v.getUint16(i,true)/100;o.kmh=de(k);const s=k>0.5?Math.round(3600/k):0;o.pace=s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'–';i+=2}
+  if(f&2)i+=2; if(f&4)i+=3;
+  if(f&8)o.inc=de(v.getInt16(i,true)/10);
+  return o}
+
+const D={hr:{name:'Brustgurt',svc:HRS,chr:0x2a37,parse:parseHr},bike:{name:'Rolle',svc:FTMS,chr:0x2ad2,parse:parseBike},mill:{name:'Laufband',svc:FTMS,chr:0x2acd,parse:parseMill}};
+let target=null, cp=null, queue=Promise.resolve(), waiting=null;
+
+const state=(k,t,c='')=>{const e=$('#'+k+' .state');e.textContent=t;e.className='state '+c};
+const button=(k,t,dis=false)=>{const b=$(`[data-c=${k}]`);b.textContent=t;b.disabled=dis};
+const ergOn=on=>document.querySelectorAll('#erg button').forEach(b=>b.disabled=!on);
+const clear=k=>document.querySelectorAll('#'+k+' [data-v]').forEach(e=>e.textContent='–');
+
+function onData(k,e){const d=D[k],now=performance.now();
+  if(d.last){d.gap=Math.max(d.gap,(now-d.last)/1000)}else log(d.name+': erste Daten empfangen');
+  d.last=now;d.n++;
+  try{const o=d.parse(e.target.value);for(const x in o)$(`#${k} [data-v=${x}]`).textContent=o[x]}
+  catch(x){if(!d.err){d.err=1;log(d.name+': Datenpaket unlesbar – '+x.message)}}
+  $('#'+k+' .gap').textContent=`${d.n} Pakete, längste Lücke ${de(d.gap)} s`}
+
+async function open(k){const d=D[k];
+  const server=await d.dev.gatt.connect();
+  const svc=await server.getPrimaryService(d.svc);
+  const ch=await svc.getCharacteristic(d.chr);
+  d.last=0;d.err=0;
+  ch.addEventListener('characteristicvaluechanged',e=>onData(k,e));
+  await ch.startNotifications();
+  if(k==='bike'){cp=null;
+    try{const c=await svc.getCharacteristic(0x2ad9);
+      c.addEventListener('characteristicvaluechanged',e=>{const v=e.target.value;if(v.byteLength>2&&v.getUint8(0)===0x80&&waiting&&waiting.op===v.getUint8(1))waiting.done(v.getUint8(2))});
+      await c.startNotifications();cp=c;
+      if(await send('Steuerung anfordern',[0])){ergOn(true)}else cp=null}
+    catch(x){log('Rolle: Steuerung nicht verfügbar – '+x.message)}}
+  state(k,'Verbunden mit '+(d.dev.name||'unbenanntem Gerät'),'on');button(k,'Trennen');log(d.name+': verbunden mit '+(d.dev.name||'?'))}
+
+async function toggle(k){const d=D[k];
+  if(d.on){d.on=false;if(k==='bike'&&cp)await erg(null);d.dev.gatt.disconnect();closed(k);return}
+  if(!navigator.bluetooth){log('Kein Web-Bluetooth in diesem Browser');return}
+  try{
+    const opt=$('#all').checked?{acceptAllDevices:true,optionalServices:[HRS,FTMS]}:{filters:[{services:[d.svc]}],optionalServices:[HRS,FTMS]};
+    const dev=await navigator.bluetooth.requestDevice(opt);
+    if(d.dev!==dev){d.dev=dev;dev.addEventListener('gattserverdisconnected',()=>{if(d.dev===dev)lost(k)})}
+    d.n=0;d.gap=0;button(k,'Verbinde …',true);state(k,'Verbinde …');
+    await open(k);d.on=true;awake();
+  }catch(x){log(d.name+': '+x.name+' – '+x.message);
+    state(k,x.name==='NotFoundError'?'Kein Gerät ausgewählt':'Verbindung fehlgeschlagen, siehe Protokoll','bad');button(k,'Verbinden');
+    try{d.dev?.gatt.disconnect()}catch{}}}
+
+function closed(k){clear(k);state(k,'Nicht verbunden');button(k,'Verbinden');if(k==='bike'){cp=null;target=null;$('#target').textContent='aus';ergOn(false)}log(D[k].name+': getrennt')}
+
+async function lost(k){const d=D[k];if(!d.on||d.retry)return;d.retry=true;log(d.name+': Verbindung verloren');clear(k);
+  if(k==='bike'){cp=null;target=null;$('#target').textContent='aus';ergOn(false)}
+  for(let i=1;i<=5&&d.on;i++){state(k,`Verbindung verloren, neuer Versuch ${i} von 5`,'bad');await sleep(1500*i);if(!d.on)break;
+    try{await open(k);d.retry=false;return}catch(x){log(`${d.name}: Versuch ${i} – ${x.message}`)}}
+  d.retry=false;if(d.on){d.on=false;closed(k)}}
+
+function send(label,bytes){const job=async()=>{if(!cp)return false;
+    let timer;const answer=new Promise(r=>{waiting={op:bytes[0],done:r};timer=setTimeout(()=>r(-1),3000)});
+    try{const b=new Uint8Array(bytes);await(cp.writeValueWithResponse?cp.writeValueWithResponse(b):cp.writeValue(b));
+      const r=await answer;log(`Rolle: ${label} → ${r===1?'bestätigt':r===-1?'keine Antwort':'abgelehnt (Code '+r+')'}`);return r===1}
+    catch(x){log(`Rolle: ${label} → Fehler ${x.message}`);return false}
+    finally{clearTimeout(timer);waiting=null}};
+  return queue=queue.then(job,job)}
+async function erg(w){
+  if(w===null){if(await send('Freigeben',[1])){target=null;$('#target').textContent='aus';await send('Steuerung anfordern',[0])}return}
+  w=Math.max(50,Math.min(400,w));
+  if(await send('Ziel '+w+' W',[5,w&255,w>>8])){target=w;$('#target').textContent=w+' W'}}
+
+let lock;async function awake(){try{lock=await navigator.wakeLock?.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{const any=Object.values(D).some(d=>d.on);if(any){log(document.hidden?'Seite im Hintergrund':'Seite wieder sichtbar');if(!document.hidden)awake()}});
+document.querySelectorAll('[data-c]').forEach(b=>b.addEventListener('click',()=>toggle(b.dataset.c)));
+$('#erg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if('off'in b.dataset)erg(null);else erg(b.dataset.w?+b.dataset.w:(target??100)+ +b.dataset.d)});
+$('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(lines.join('\n'));$('#copied').textContent='Kopiert'}catch{$('#copied').textContent='Kopieren nicht möglich. Text unten gedrückt halten und markieren.'}});
+ergOn(false);
+const ok=!!navigator.bluetooth, s=$('#support');
+if(!ok)s.className='bad';
+s.textContent=ok?'Dieser Browser unterstützt Bluetooth. Es kann losgehen.':!isSecureContext?'Die Seite muss über https geöffnet werden.':'Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in der App Bluefy.';
+log('Browser: '+navigator.userAgent);log('Web-Bluetooth: '+(ok?'ja':'nein'));
+}
+</script></body></html>
